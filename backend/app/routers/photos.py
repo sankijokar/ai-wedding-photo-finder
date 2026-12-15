@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,14 @@ ALLOWED = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_BYTES = 15 * 1024 * 1024
 
 router = APIRouter(tags=["photos"])
+
+
+def make_thumb(src: Path, dest: Path):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((480, 480))
+        im.convert("RGB").save(dest, "JPEG", quality=80)
 
 
 @router.post("/events/{event_id}/photos", status_code=201)
@@ -67,7 +76,31 @@ def list_photos(
     rows = db.scalars(
         select(models.Photo).where(models.Photo.event_id == event.id).order_by(models.Photo.id)
     ).all()
-    return [{"id": p.id, "original_name": p.original_name, "faces": p.face_count} for p in rows]
+    access = security.create_photo_access_token(event.id, None, minutes=480)
+    return [
+        {
+            "id": p.id,
+            "original_name": p.original_name,
+            "faces": p.face_count,
+            "url": f"/photos/{p.id}/file?t={access}",
+            "thumb_url": f"/photos/{p.id}/file?t={access}&size=thumb",
+        }
+        for p in rows
+    ]
+
+
+@router.get("/public/events/{token}")
+def public_event(token: str, db: Session = Depends(get_db)):
+    event = db.scalar(
+        select(models.Event).where(models.Event.public_token == token, models.Event.is_active == True)  # noqa: E712
+    )
+    if not event:
+        raise HTTPException(404, "Event not found")
+    return {
+        "title": event.title,
+        "event_date": event.event_date,
+        "studio": event.photographer.studio_name or event.photographer.name,
+    }
 
 
 @router.post("/public/events/{token}/match")
@@ -112,25 +145,46 @@ def match_selfie(
         if score >= face.MATCH_THRESHOLD and score > best.get(photo_id, -1):
             best[photo_id] = score
     matches = sorted(best.items(), key=lambda x: -x[1])
+    access = security.create_photo_access_token(event.id, [pid for pid, _ in matches], minutes=120)
     return {
         "matches": [
-            {"photo_id": pid, "score": round(s, 3), "url": f"/public/events/{token}/photos/{pid}"}
+            {
+                "photo_id": pid,
+                "score": round(s, 3),
+                "url": f"/photos/{pid}/file?t={access}",
+                "thumb_url": f"/photos/{pid}/file?t={access}&size=thumb",
+                "download_url": f"/photos/{pid}/file?t={access}&download=true",
+            }
             for pid, s in matches
         ]
     }
 
 
-@router.get("/public/events/{token}/photos/{photo_id}")
-def public_photo(token: str, photo_id: int, db: Session = Depends(get_db)):
-    photo = db.scalar(
-        select(models.Photo)
-        .join(models.Event, models.Event.id == models.Photo.event_id)
-        .where(
-            models.Photo.id == photo_id,
-            models.Event.public_token == token,
-            models.Event.is_active == True,  # noqa: E712
-        )
-    )
-    if not photo:
+@router.get("/photos/{photo_id}/file")
+def photo_file(
+    photo_id: int,
+    t: str,
+    size: str = "full",
+    download: bool = False,
+    db: Session = Depends(get_db),
+):
+    data = security.read_photo_access_token(t)
+    if not data.get("all") and photo_id not in data.get("photos", []):
+        raise HTTPException(403, "No access to this photo")
+    photo = db.get(models.Photo, photo_id)
+    if not photo or photo.event_id != data["event"]:
         raise HTTPException(404, "Photo not found")
-    return FileResponse(STORAGE / "events" / str(photo.event_id) / photo.filename)
+    event = db.get(models.Event, photo.event_id)
+    if not event or not event.is_active:
+        raise HTTPException(404, "Photo not found")
+    original = STORAGE / "events" / str(photo.event_id) / photo.filename
+    if not original.exists():
+        raise HTTPException(404, "Photo file missing")
+    if size == "thumb":
+        thumb = STORAGE / "thumbs" / str(photo.event_id) / f"{photo.id}.jpg"
+        if not thumb.exists():
+            make_thumb(original, thumb)
+        return FileResponse(thumb)
+    if download:
+        return FileResponse(original, filename=f"photo-{photo.id}{original.suffix}")
+    return FileResponse(original)

@@ -37,3 +37,45 @@ def get_current_photographer(token: str = Depends(oauth2), db: Session = Depends
     if not user:
         raise error
     return user
+
+
+def create_photo_access_token(event_id: int, photo_ids: list[int] | None = None, minutes: int = 120) -> str:
+    """Photo dekhne ka chhota pass. photo_ids=None matlab us event ki saari photos (photographer)."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    payload = {"typ": "photo", "event": event_id, "exp": expire}
+    if photo_ids is None:
+        payload["all"] = True
+    else:
+        payload["photos"] = photo_ids
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+
+def read_photo_access_token(token: str) -> dict:
+    try:
+        data = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Photo link expired. Please search again.")
+    if data.get("typ") != "photo":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid photo link")
+    return data
+
+
+def create_photo_access_token(event_id: int, photo_ids: list[int] | None = None, minutes: int = 120) -> str:
+    """Photo dekhne ka chhota pass. photo_ids=None matlab us event ki saari photos (photographer)."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    payload = {"typ": "photo", "event": event_id, "exp": expire}
+    if photo_ids is None:
+        payload["all"] = True
+    else:
+        payload["photos"] = photo_ids
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+
+def read_photo_access_token(token: str) -> dict:
+    try:
+        data = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Photo link expired. Please search again.")
+    if data.get("typ") != "photo":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid photo link")
+    return data

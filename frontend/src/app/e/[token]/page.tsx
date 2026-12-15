@@ -1,18 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { API } from "@/lib/api";
 
-type Match = { photo_id: number; score: number; url: string };
+type Match = { photo_id: number; score: number; url: string; thumb_url: string; download_url: string };
+type Info = { title: string; event_date: string | null; studio: string };
 
 export default function GuestPage() {
   const { token } = useParams<{ token: string }>();
+  const [info, setInfo] = useState<Info | null>(null);
+  const [missing, setMissing] = useState(false);
   const [consent, setConsent] = useState(false);
   const [selfie, setSelfie] = useState<File | null>(null);
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch(`${API}/public/events/${token}`)
+      .then((r) => {
+        if (!r.ok) {
+          setMissing(true);
+          return null;
+        }
+        return r.json();
+      })
+      .then((data) => {
+        if (data) setInfo(data);
+      })
+      .catch(() => setMissing(true));
+  }, [token]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,15 +56,36 @@ export default function GuestPage() {
     }
   }
 
+  if (missing) {
+    return (
+      <main className="min-h-screen bg-gray-50 text-gray-900 flex items-center justify-center p-4">
+        <p>This event link is not valid.</p>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-gray-50 text-gray-900 p-4 md:p-8">
       <div className="max-w-3xl mx-auto space-y-6">
-        <h1 className="text-2xl font-bold">Find your photos</h1>
+        <div>
+          <h1 className="text-2xl font-bold">{info ? info.title : "Find your photos"}</h1>
+          {info && (
+            <p className="text-sm text-gray-500">
+              Photos by {info.studio}
+              {info.event_date ? ` · ${info.event_date}` : ""}
+            </p>
+          )}
+        </div>
 
         <form onSubmit={submit} className="bg-white rounded-2xl shadow p-4 space-y-4">
           <div>
             <label className="block text-sm font-medium mb-1">Your selfie</label>
-            <input type="file" accept="image/*" className="block text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-gray-400 file:bg-white file:px-3 file:py-1.5" onChange={(e) => setSelfie(e.target.files?.[0] ?? null)} />
+            <input
+              type="file"
+              accept="image/*"
+              className="block text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-gray-400 file:bg-white file:px-3 file:py-1.5"
+              onChange={(e) => setSelfie(e.target.files?.[0] ?? null)}
+            />
           </div>
           <label className="flex gap-2 text-sm">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -72,10 +111,18 @@ export default function GuestPage() {
             <p className="mb-2 text-sm text-gray-600">{matches.length} photo(s) found. Tap a photo to open it.</p>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
               {matches.map((m) => (
-                <a key={m.photo_id} href={`${API}${m.url}`} target="_blank" rel="noreferrer">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`${API}${m.url}`} alt="Matched photo" className="w-full h-48 object-cover rounded-lg" />
-                </a>
+                <div key={m.photo_id} className="space-y-1">
+                  <a href={`${API}${m.url}`} target="_blank" rel="noreferrer">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`${API}${m.thumb_url}`}
+                      alt="Matched photo"
+                      loading="lazy"
+                      className="w-full h-48 object-cover rounded-lg bg-gray-100"
+                    />
+                  </a>
+                  <a href={`${API}${m.download_url}`} className="text-sm underline">Download</a>
+                </div>
               ))}
             </div>
           </div>
