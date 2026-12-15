@@ -46,7 +46,7 @@ export default function GuestPage() {
         <form onSubmit={submit} className="bg-white rounded-2xl shadow p-4 space-y-4">
           <div>
             <label className="block text-sm font-medium mb-1">Your selfie</label>
-            <input type="file" accept="image/*" capture="user" onChange={(e) => setSelfie(e.target.files?.[0] ?? null)} />
+            <input type="file" accept="image/*" className="block text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-gray-400 file:bg-white file:px-3 file:py-1.5" onChange={(e) => setSelfie(e.target.files?.[0] ?? null)} />
           </div>
           <label className="flex gap-2 text-sm">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
